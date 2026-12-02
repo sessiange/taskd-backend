@@ -1,0 +1,315 @@
+// TaskD : schéma Prisma (MCD du 21/11/2026 + règles du CDC v1.0)
+// Changements par rapport à la version précédente : voir les lignes marquées "NOUVEAU" ou "CHANGÉ".
+
+generator client {
+  provider = "prisma-client-js" // Génère le client TypeScript (Prisma 6)
+}
+
+datasource db {
+  provider = "postgresql"        // Base PostgreSQL (Docker, port 5433)
+  url      = env("DATABASE_URL") // Adresse lue dans le fichier .env
+}
+
+// ---------- ÉNUMÉRATIONS ----------
+
+// Statuts de candidature (APPLY)
+enum ApplicationStatus {
+  SENT      // envoyée
+  ACCEPTED  // retenue (le collaborateur a 48 h pour répondre)
+  REFUSED   // refusée par le délégueur
+  DECLINED  // déclinée par le collaborateur
+  WITHDRAWN // retirée par le collaborateur
+  EXPIRED   // sélection sans réponse sous 48 h
+}
+
+// NOUVEAU : statuts d'une tâche (CDC §6 ; la figure du cycle de vie n'était pas lisible en texte)
+enum TaskStatus {
+  DRAFT       // Brouillon
+  PUBLISHED   // Publiée
+  SELECTING   // En sélection
+  ASSIGNED    // Attribuée
+  IN_PROGRESS // En cours
+  DELIVERED   // Livrée
+  VALIDATED   // Validée
+  DISPUTED    // En litige
+  CLOSED      // Clôturée
+  CANCELLED   // Annulée
+}
+
+// NOUVEAU : niveau requis d'une tâche (US-13)
+enum RequiredLevel {
+  BEGINNER     // Débutant
+  INTERMEDIATE // Intermédiaire
+  CONFIRMED    // Confirmé
+  EXPERT       // Expert
+}
+
+// ---------- COMPTES ET SÉCURITÉ ----------
+
+// USERS : champs communs à tous les comptes
+model User {
+  id           Int     @id @default(autoincrement()) // id_user
+  lastName     String  @map("last_name")
+  firstName    String  @map("first_name")
+  username     String  @unique                      // Obligatoire et unique
+  profession   String                               // Obligatoire
+  phoneNumber  String  @map("phone_number")
+  email        String  @unique                      // Enregistré en minuscules
+  passwordHash String  @map("password_hash")        // Jamais le mot de passe en clair
+  acceptCgu    Boolean @map("accept_cgu")
+  isSuspended  Boolean @default(false) @map("is_suspended")
+  isAdmin      Boolean @default(false) @map("is_admin") // NOUVEAU : administrateur (hors MCD)
+
+  delegator     Delegator?     // Sous-entité (héritage)
+  collaborator  Collaborator?  // Sous-entité (héritage)
+  loginAttempts LoginAttempt[] // TRY
+
+  @@map("users")
+}
+
+// DELEGATORS : sous-entité, sa clé est celle de l'utilisateur
+model Delegator {
+  userId Int     @id @map("user_id")
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  offers Offer[] // PUBLISH
+
+  @@map("delegators")
+}
+
+// COLLABORATORS : sous-entité, sa clé est celle de l'utilisateur
+model Collaborator {
+  userId       Int           @id @map("user_id")
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  applications Application[] // APPLY
+  cv           Cv?           // HAVE (0,1)
+  jobProfiles  JobProfile[]  // ADD
+  quizAttempts QuizAttempt[] // PASS (lot 2)
+
+  @@map("collaborators")
+}
+
+// LOGIN_ATTEMPTS : une ligne par tentative ; avec session = réussie, sans = échec
+model LoginAttempt {
+  id          Int      @id @default(autoincrement()) // id_login_attempt
+  userId      Int      @map("user_id")
+  attemptedAt DateTime @default(now()) @map("attempted_at")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session     Session? // OPEN (0,1)
+
+  @@index([userId, attemptedAt]) // Pour compter les échecs récents (US-05)
+  @@map("login_attempts")
+}
+
+// SESSIONS : ouverte par exactement une tentative
+model Session {
+  id                  Int          @id @default(autoincrement()) // id_session
+  loginAttemptId      Int          @unique @map("login_attempt_id")
+  lastActivityAt      DateTime     @default(now()) @map("last_activity_at")
+  invalidateSessionAt DateTime?    @map("invalidate_session_at")
+  tokenHash           String?      @map("token_hash_session") // Empreinte SHA-256 du jeton
+  loginAttempt        LoginAttempt @relation(fields: [loginAttemptId], references: [id], onDelete: Cascade)
+
+  @@index([tokenHash]) // NOUVEAU : recherche de session par jeton à chaque requête
+  @@map("sessions")
+}
+
+// ---------- OFFRES ET TÂCHES ----------
+
+// OFFERS : pas de statut propre, il se déduit des tâches (CDC §6, règle 11)
+model Offer {
+  id          Int       @id @default(autoincrement()) // id_offer
+  delegatorId Int       @map("delegator_id")          // PUBLISH (1,1)
+  name        String    @map("name_offer")
+  minBudget   Int       @map("min_budget_offer")      // CHANGÉ : entier (francs CFA, CDC §8.3)
+  maxBudget   Int       @map("max_budget_offer")      // CHANGÉ : entier
+  currency    String    @default("XOF") @map("currency_offer")
+  createdAt   DateTime  @default(now()) @map("created_at_offer")
+  description String?   @map("description_offer")
+  delegator   Delegator @relation(fields: [delegatorId], references: [userId], onDelete: Restrict)
+  tasks       Task[]    // CONTAIN
+
+  @@index([delegatorId, createdAt])
+  @@map("offers")
+}
+
+// TASKS : appartient à exactement une offre
+model Task {
+  id            Int            @id @default(autoincrement()) // id_task
+  offerId       Int            @map("offer_id")              // CONTAIN (1,1)
+  name          String         @map("name_task")
+  description   String         @map("description_task")
+  deadline      DateTime       @map("deadline_task")
+  status        TaskStatus     @default(DRAFT) @map("status_task") // CHANGÉ : enum
+  minBudget     Int?           @map("min_budget_task")       // CHANGÉ : entier, vide tant que brouillon
+  maxBudget     Int?           @map("max_budget_task")       // CHANGÉ : entier, vide tant que brouillon
+  requiredLevel RequiredLevel? @map("required_level_task")   // CHANGÉ : enum, vide tant que brouillon
+  placesCount   Int            @default(1) @map("places_count_task")
+  createdAt     DateTime       @default(now()) @map("created_at_task") // NOUVEAU
+  offer         Offer          @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  files         File[]         // JOIN
+  skills        TaskSkill[]    // REQUIRE
+  applications  Application[]  // APPLY
+  quiz          Quiz?          // CONCERN (lot 2)
+
+  @@unique([offerId, name]) // NOUVEAU : nom de tâche unique dans l'offre (US-11)
+  @@index([status, deadline])
+  @@map("tasks")
+}
+
+// FILES : pièces jointes d'une tâche
+model File {
+  id     Int    @id @default(autoincrement()) // id_file
+  taskId Int?   @map("task_id")
+  name   String @map("name_file")
+  type   String @map("type_file")
+  size   Int    @map("size_file")
+  path   String @map("path_file")
+  task   Task?  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@map("files")
+}
+
+// SKILLS : référentiel géré par l'administrateur (US-51)
+model Skill {
+  id       Int         @id @default(autoincrement()) // id_skill
+  name     String      @unique @map("name_skill")
+  isActive Boolean     @default(true) @map("is_active") // NOUVEAU : désactivation (limite n°3 du PDF)
+  tasks    TaskSkill[]
+  cvs      CvSkill[]
+
+  @@map("skills")
+}
+
+// REQUIRE : compétences requises par une tâche
+model TaskSkill {
+  taskId  Int   @map("task_id")
+  skillId Int   @map("skill_id")
+  task    Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  skill   Skill @relation(fields: [skillId], references: [id], onDelete: Restrict)
+
+  @@id([taskId, skillId])
+  @@map("task_skills")
+}
+
+// ---------- CANDIDATURES ----------
+
+// APPLY : une seule candidature par couple (collaborateur, tâche)
+model Application {
+  collaboratorId       Int               @map("collaborator_id")
+  taskId               Int               @map("task_id")
+  motivationMessage    String            @default("") @map("motivation_message") // CHANGÉ : facultatif, vide par défaut
+  status               ApplicationStatus @default(SENT) @map("application_status")
+  applicationDate      DateTime          @default(now()) @map("application_date")
+  decisionDate         DateTime?         @map("application_decision_date")
+  reasonForRejection   String?           @map("reason_for_rejection")
+  agreedAmount         Int?              @map("agreed_amount") // CHANGÉ : entier
+  employeeResponseDate DateTime?         @map("employee_response_date")
+  withdrawalDate       DateTime?         @map("application_withdrawal_date")
+  collaborator         Collaborator      @relation(fields: [collaboratorId], references: [userId], onDelete: Cascade)
+  task                 Task              @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([collaboratorId, taskId])
+  @@index([taskId, status])
+  @@map("applications")
+}
+
+// ---------- CV ET PROFIL ----------
+
+// CVS : un seul CV par collaborateur
+model Cv {
+  id             Int          @id @default(autoincrement()) // id_cv
+  collaboratorId Int          @unique @map("collaborator_id")
+  function       String       @map("function_cv")
+  biography      String       @default("") @map("biography_cv") // CHANGÉ : vide par défaut
+  collaborator   Collaborator @relation(fields: [collaboratorId], references: [userId], onDelete: Cascade)
+  experiences    Experience[] // POSSESS
+  skills         CvSkill[]    // MASTER
+
+  @@map("cvs")
+}
+
+// EXPERIENCES : appartient à un seul CV
+model Experience {
+  id        Int       @id @default(autoincrement()) // id_exp
+  cvId      Int       @map("cv_id")
+  name      String    @map("name_exp")
+  startDate DateTime  @map("start_date") // Premier jour du mois de début
+  endDate   DateTime? @map("end_date")   // Vide = en cours
+  activity  String    @default("")
+  cv        Cv        @relation(fields: [cvId], references: [id], onDelete: Cascade)
+
+  @@map("experiences")
+}
+
+// MASTER : compétence d'un CV, avec sa fonction
+model CvSkill {
+  cvId          Int    @map("cv_id")
+  skillId       Int    @map("skill_id")
+  functionSkill String @map("function_skill")
+  cv            Cv     @relation(fields: [cvId], references: [id], onDelete: Cascade)
+  skill         Skill  @relation(fields: [skillId], references: [id], onDelete: Restrict)
+
+  @@id([cvId, skillId])
+  @@map("cv_skills")
+}
+
+// JOB_PROFILES : profils métier d'un collaborateur (le rang 1 est le titre affiché)
+model JobProfile {
+  id             Int          @id @default(autoincrement()) // id_profil
+  collaboratorId Int          @map("collaborator_id")
+  title          String       @map("titled_profil")
+  rank           Int          @map("rank_profil")
+  collaborator   Collaborator @relation(fields: [collaboratorId], references: [userId], onDelete: Cascade)
+
+  @@index([collaboratorId, rank])
+  @@map("job_profiles")
+}
+
+// ---------- QUIZ (LOT 2, inchangé) ----------
+
+model Quiz {
+  id        Int           @id @default(autoincrement())
+  taskId    Int           @unique @map("task_id")
+  title     String        @map("title_quiz")
+  task      Task          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  questions Question[]
+  attempts  QuizAttempt[]
+
+  @@map("quizzes")
+}
+
+model Question {
+  id        Int      @id @default(autoincrement())
+  quizId    Int      @map("quiz_id")
+  statement String   @map("enonce")
+  duration  Int      @map("duree_question")
+  quiz      Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  options   Option[]
+
+  @@map("questions")
+}
+
+model Option {
+  id         Int           @id @default(autoincrement())
+  questionId Int           @map("question_id")
+  title      String        @map("titled_option")
+  isCorrect  Boolean       @map("is_correct")
+  question   Question      @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  attempts   QuizAttempt[]
+
+  @@map("options")
+}
+
+model QuizAttempt {
+  id             Int          @id @default(autoincrement())
+  quizId         Int          @map("quiz_id")
+  collaboratorId Int          @map("collaborator_id")
+  startedAt      DateTime     @default(now()) @map("started_at")
+  submittedAt    DateTime?    @map("submitted_at")
+  score          Int?
+  quiz           Quiz         @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  collaborator   Collaborator @relation(fields: [collaboratorId], references: [userId], onDelete: Cascade)
+  answers        Option[]
+
+  @@map("quiz_attempts")
+}
