@@ -98,6 +98,7 @@ export class TrackingService {
         taskTitle: t.name,
         offerTitle: t.offer.name,
         myRole: iAmDelegator ? 'DELEGATOR' : 'COLLABORATOR',
+        counterpartIds: iAmDelegator ? t.applications.map((a) => a.collaboratorId) : [t.offer.delegatorId],
         // L'autre partie : les collaborateurs si je délègue, le délégueur sinon
         counterpartName: iAmDelegator
           ? names.join(', ')

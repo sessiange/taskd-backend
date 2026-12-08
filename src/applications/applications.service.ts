@@ -83,7 +83,12 @@ export class ApplicationsService {
         skip: (page - 1) * DEFAULT_PAGE_SIZE,
         take: DEFAULT_PAGE_SIZE,
         include: {
-          task: { select: { id: true, name: true, deadline: true, status: true, offer: { select: { id: true, name: true } } } },
+          task: {
+            select: {
+              id: true, name: true, deadline: true, status: true,
+              offer: { select: { id: true, name: true, delegator: { select: { user: { select: { firstName: true, lastName: true } } } } } },
+            },
+          },
         },
       }),
     ]);
@@ -220,7 +225,34 @@ export class ApplicationsService {
         },
       }),
     ]);
-    return paginated(rows, total, page, DEFAULT_PAGE_SIZE);
+
+    // Score de quiz, note moyenne et nombre d'avis de chaque candidat de la page
+    const ids = rows.map((r) => r.collaboratorId);
+    const quiz = await this.prisma.quiz.findUnique({ where: { taskId }, select: { id: true } });
+    const attempts = quiz
+      ? await this.prisma.quizAttempt.findMany({
+          where: { quizId: quiz.id, collaboratorId: { in: ids } },
+          select: { collaboratorId: true, score: true },
+        })
+      : [];
+    const ratings = await this.prisma.review.groupBy({
+      by: ['targetId'],
+      where: { targetId: { in: ids } },
+      _avg: { rating: true },
+      _count: { _all: true },
+      orderBy: { targetId: 'asc' },
+    });
+
+    const data = rows.map((r) => {
+      const rating = ratings.find((x) => x.targetId === r.collaboratorId);
+      return {
+        ...r,
+        quizScore: attempts.find((a) => a.collaboratorId === r.collaboratorId)?.score ?? null,
+        rating: rating?._avg.rating ?? null,
+        reviewsCount: rating?._count._all ?? 0,
+      };
+    });
+    return paginated(data, total, page, DEFAULT_PAGE_SIZE);
   }
 
   // Sélectionner un candidat : contrôle des places dans une transaction verrouillée

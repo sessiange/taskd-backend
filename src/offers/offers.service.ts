@@ -49,7 +49,7 @@ export class OffersService {
     const offers = await this.prisma.offer.findMany({
       where,
       orderBy,
-      include: { tasks: { select: { status: true } } },
+      include: { tasks: { select: { status: true, deadline: true, skills: { select: { skill: { select: { name: true } } } } } } },
     });
 
     // Ajoute le statut déduit et retire la liste brute des tâches
@@ -57,6 +57,12 @@ export class OffersService {
       ...offer,
       status: deriveOfferStatus(tasks.map((t) => t.status)),
       tasksCount: tasks.length,
+      // Tâches encore ouvertes aux candidatures
+      availableTasksCount: tasks.filter((t) => t.status === 'PUBLISHED' || t.status === 'SELECTING').length,
+      // Échéance la plus proche parmi les tâches non annulées (null s'il n'y en a pas)
+      deadline: tasks.filter((t) => t.status !== 'CANCELLED').map((t) => t.deadline).sort((a, b) => a.getTime() - b.getTime())[0] ?? null,
+      // Compétences de toutes les tâches, sans doublon
+      skills: [...new Set(tasks.flatMap((t) => t.skills.map((s) => s.skill.name)))],
     }));
 
     // Filtre par statut si demandé
@@ -175,6 +181,7 @@ export class OffersService {
           include: {
             skills: { include: { skill: { select: { id: true, name: true } } } },
             files: { select: { id: true, name: true, type: true, size: true } },
+            quiz: { select: { id: true } },
             _count: { select: { applications: { where: { status: 'ACCEPTED' } } } },
           },
         },
@@ -193,7 +200,7 @@ export class OffersService {
     return {
       ...rest,
       delegator: { ...delegator.user, rating: rating._avg.rating, reviewsCount: rating._count },
-      tasks: tasks.map(({ _count, ...t }) => ({ ...t, placesLeft: Math.max(0, t.placesCount - _count.applications) })),
+      tasks: tasks.map(({ _count, quiz, ...t }) => ({ ...t, hasQuiz: !!quiz, placesLeft: Math.max(0, t.placesCount - _count.applications) })),
     };
   }
 }

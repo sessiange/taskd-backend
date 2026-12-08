@@ -80,7 +80,7 @@ export class ReviewsService {
     const collab = await this.prisma.collaborator.findUnique({
       where: { userId: collaboratorId },
       include: {
-        user: { select: { id: true, firstName: true, lastName: true, username: true, profession: true } },
+        user: { select: { id: true, firstName: true, lastName: true, username: true, profession: true, email: true, phoneNumber: true } },
         jobProfiles: { orderBy: { rank: 'asc' } },
         cv: {
           include: {
