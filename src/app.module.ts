@@ -8,6 +8,13 @@ import { ProfileModule } from './profile/profile.module.js';
 import { OffersModule } from './offers/offers.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { ApplicationsModule } from './applications/applications.module.js';
+import { TrackingModule } from './tracking/tracking.module.js';
+import { FilesModule } from './files/files.module.js';
+import { ReviewsModule } from './reviews/reviews.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { MessagesModule } from './messages/messages.module.js';
+import { PaymentsModule } from './payments/payments.module.js';
+import { QuizModule } from './quiz/quiz.module.js';
 
 @Module({
   imports: [
@@ -19,6 +26,13 @@ import { ApplicationsModule } from './applications/applications.module.js';
     OffersModule,       // Offres du délégueur
     TasksModule,        // Tâches (création, publication, liste publique)
     ApplicationsModule, // Candidatures et sélection
+    TrackingModule,      // Suivi : démarrer, livrer, valider, litige
+    FilesModule,         // Pièces jointes
+    ReviewsModule,       // Avis, notes, profil public
+    NotificationsModule, // Notifications
+    MessagesModule,      // Messagerie
+    PaymentsModule,      // Historique des paiements (simulation)
+    QuizModule,          // Quiz de qualification
   ],
 })
 export class AppModule {}

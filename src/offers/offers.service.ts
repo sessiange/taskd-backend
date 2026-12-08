@@ -1,11 +1,15 @@
 // Service des offres (côté délégueur)
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { compact } from '../common/utils.js';
-import { OFFERS_PAGE_SIZE, paginated } from '../common/pagination.js';
+import { DEFAULT_PAGE_SIZE, OFFERS_PAGE_SIZE, paginated } from '../common/pagination.js';
 import { deriveOfferStatus } from '../common/offer-status.js';
 import { CreateOfferDto, ListOffersDto, UpdateOfferDto } from './dto/offer.dto.js';
+import { PublicOffersDto } from './dto/public-offers.dto.js';
+
+// Statuts de tâche ouverts aux candidatures
+const OPEN_STATUSES: TaskStatus[] = ['PUBLISHED', 'SELECTING'];
 
 @Injectable()
 export class OffersService {
@@ -100,5 +104,96 @@ export class OffersService {
         description: dto.description,
       }),
     });
+  }
+
+  // ---------- Côté collaborateur : parcourir les offres ----------
+
+  // Condition d'une tâche ouverte (statut ouvert et échéance future), avec filtre de compétence éventuel
+  private openTaskFilter(skillId?: number): Prisma.TaskWhereInput {
+    return {
+      status: { in: OPEN_STATUSES },
+      deadline: { gt: new Date() },
+      ...(skillId !== undefined ? { skills: { some: { skillId } } } : {}),
+    };
+  }
+
+  // Liste paginée (10 par page) des offres qui ont au moins une tâche ouverte
+  async listPublic(query: PublicOffersDto) {
+    const page = query.page ?? 1;
+    const openTask = this.openTaskFilter(query.skillId);
+
+    const where: Prisma.OfferWhereInput = {
+      tasks: { some: openTask },
+      ...(query.q
+        ? { OR: [{ name: { contains: query.q, mode: 'insensitive' } }, { description: { contains: query.q, mode: 'insensitive' } }] }
+        : {}),
+    };
+
+    const [total, offers] = await this.prisma.$transaction([
+      this.prisma.offer.count({ where }),
+      this.prisma.offer.findMany({
+        where,
+        orderBy: query.sort === 'budget' ? { maxBudget: 'desc' } : { createdAt: 'desc' },
+        skip: (page - 1) * DEFAULT_PAGE_SIZE,
+        take: DEFAULT_PAGE_SIZE,
+        include: {
+          delegator: { select: { user: { select: { firstName: true, lastName: true } } } },
+          // On ne charge que les tâches ouvertes (pour le décompte, l'échéance et les compétences)
+          tasks: { where: openTask, select: { deadline: true, skills: { select: { skill: { select: { name: true } } } } } },
+        },
+      }),
+    ]);
+
+    const data = offers.map((o) => ({
+      id: o.id,
+      name: o.name,
+      description: o.description,
+      minBudget: o.minBudget,
+      maxBudget: o.maxBudget,
+      currency: o.currency,
+      createdAt: o.createdAt,
+      // Échéance = la plus proche parmi les tâches ouvertes
+      deadline: new Date(Math.min(...o.tasks.map((t) => t.deadline.getTime()))),
+      availableTasksCount: o.tasks.length,
+      delegatorName: `${o.delegator.user.firstName} ${o.delegator.user.lastName}`,
+      // Compétences de toutes les tâches ouvertes, sans doublon
+      skills: [...new Set(o.tasks.flatMap((t) => t.skills.map((s) => s.skill.name)))],
+    }));
+    return paginated(data, total, page, DEFAULT_PAGE_SIZE);
+  }
+
+  // Détail public d'une offre : informations, tâches ouvertes, note du délégueur
+  async getPublic(offerId: number) {
+    const openTask = this.openTaskFilter();
+    const offer = await this.prisma.offer.findFirst({
+      where: { id: offerId, tasks: { some: openTask } },
+      include: {
+        delegator: { select: { userId: true, user: { select: { id: true, firstName: true, lastName: true, username: true } } } },
+        tasks: {
+          where: openTask,
+          orderBy: { deadline: 'asc' },
+          include: {
+            skills: { include: { skill: { select: { id: true, name: true } } } },
+            files: { select: { id: true, name: true, type: true, size: true } },
+            _count: { select: { applications: { where: { status: 'ACCEPTED' } } } },
+          },
+        },
+      },
+    });
+    if (!offer) throw new NotFoundException('Offre introuvable');
+
+    // Note moyenne du délégueur
+    const rating = await this.prisma.review.aggregate({
+      where: { targetId: offer.delegator.userId },
+      _avg: { rating: true },
+      _count: true,
+    });
+
+    const { delegator, tasks, ...rest } = offer;
+    return {
+      ...rest,
+      delegator: { ...delegator.user, rating: rating._avg.rating, reviewsCount: rating._count },
+      tasks: tasks.map(({ _count, ...t }) => ({ ...t, placesLeft: Math.max(0, t.placesCount - _count.applications) })),
+    };
   }
 }

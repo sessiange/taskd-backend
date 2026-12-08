@@ -44,6 +44,13 @@ enum RequiredLevel {
   EXPERT       // Expert
 }
 
+// NOUVEAU : statut d'un paiement (simulation : pas de vrai paiement en ligne)
+enum PaymentStatus {
+  ESCROW  // Séquestre : montant bloqué à la confirmation du collaborateur
+  PAID    // Payé : débloqué à la validation de la livraison
+  PENDING // En attente
+}
+
 // ---------- COMPTES ET SÉCURITÉ ----------
 
 // USERS : champs communs à tous les comptes
@@ -63,6 +70,15 @@ model User {
   delegator     Delegator?     // Sous-entité (héritage)
   collaborator  Collaborator?  // Sous-entité (héritage)
   loginAttempts LoginAttempt[] // TRY
+
+  // NOUVEAU : relations des modules ajoutés
+  reviewsWritten   Review[]       @relation("ReviewAuthor")
+  reviewsReceived  Review[]       @relation("ReviewTarget")
+  notifications    Notification[]
+  messagesSent     Message[]      @relation("MessageSender")
+  messagesReceived Message[]      @relation("MessageReceiver")
+  paymentsMade     Payment[]      @relation("PaymentPayer")
+  paymentsReceived Payment[]      @relation("PaymentPayee")
 
   @@map("users")
 }
@@ -145,11 +161,19 @@ model Task {
   requiredLevel RequiredLevel? @map("required_level_task")   // CHANGÉ : enum, vide tant que brouillon
   placesCount   Int            @default(1) @map("places_count_task")
   createdAt     DateTime       @default(now()) @map("created_at_task") // NOUVEAU
+  progress      Int            @default(0) @map("progress_task")       // NOUVEAU : avancement 0 à 100
+  startedAt     DateTime?      @map("started_at_task")                 // NOUVEAU
+  deliveredAt   DateTime?      @map("delivered_at_task")               // NOUVEAU
+  validatedAt   DateTime?      @map("validated_at_task")               // NOUVEAU
+  disputeReason String?        @map("dispute_reason_task")             // NOUVEAU
   offer         Offer          @relation(fields: [offerId], references: [id], onDelete: Cascade)
   files         File[]         // JOIN
   skills        TaskSkill[]    // REQUIRE
   applications  Application[]  // APPLY
-  quiz          Quiz?          // CONCERN (lot 2)
+  quiz          Quiz?          // CONCERN
+  reviews       Review[]       // NOUVEAU
+  payments      Payment[]      // NOUVEAU
+  messages      Message[]      // NOUVEAU
 
   @@unique([offerId, name]) // NOUVEAU : nom de tâche unique dans l'offre (US-11)
   @@index([status, deadline])
@@ -163,7 +187,8 @@ model File {
   name   String @map("name_file")
   type   String @map("type_file")
   size   Int    @map("size_file")
-  path   String @map("path_file")
+  path   String @map("path_file") // Nom du fichier sur le disque (dossier uploads)
+  createdAt DateTime @default(now()) @map("created_at_file") // NOUVEAU
   task   Task?  @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
   @@map("files")
@@ -312,4 +337,80 @@ model QuizAttempt {
   answers        Option[]
 
   @@map("quiz_attempts")
+}
+
+
+// ---------- MODULES AJOUTÉS (v3) ----------
+
+// REVIEWS : avis laissé après validation d'une tâche, entre délégueur et collaborateur
+model Review {
+  id        Int      @id @default(autoincrement())
+  taskId    Int      @map("task_id")
+  authorId  Int      @map("author_id") // Qui écrit l'avis
+  targetId  Int      @map("target_id") // Qui est évalué
+  rating    Int                        // Note de 1 à 5
+  comment   String   @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author    User     @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  target    User     @relation("ReviewTarget", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, authorId, targetId]) // Un seul avis par couple et par tâche
+  @@index([targetId])
+  @@map("reviews")
+}
+
+// NOTIFICATIONS : alertes in-app
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  type      String                      // Ex : APPLICATION_RECEIVED, SELECTED...
+  message   String
+  link      String?                     // Page du front à ouvrir
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+// MESSAGES : messagerie entre deux utilisateurs
+model Message {
+  id         Int       @id @default(autoincrement())
+  senderId   Int       @map("sender_id")
+  receiverId Int       @map("receiver_id")
+  taskId     Int?      @map("task_id") // Tâche concernée (facultatif)
+  content    String
+  createdAt  DateTime  @default(now()) @map("created_at")
+  readAt     DateTime? @map("read_at")
+  sender     User      @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User      @relation("MessageReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  task       Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([receiverId, readAt])
+  @@index([senderId, receiverId, createdAt])
+  @@map("messages")
+}
+
+// PAYMENTS : suivi du séquestre et des paiements (SIMULATION, aucun vrai prélèvement)
+model Payment {
+  id             Int           @id @default(autoincrement())
+  taskId         Int           @map("task_id")
+  delegatorId    Int           @map("delegator_id")    // Celui qui paie
+  collaboratorId Int           @map("collaborator_id") // Celui qui reçoit
+  amount         Int                                   // Montant convenu (XOF)
+  currency       String        @default("XOF")
+  status         PaymentStatus @default(ESCROW)
+  reference      String        @unique
+  createdAt      DateTime      @default(now()) @map("created_at")
+  paidAt         DateTime?     @map("paid_at")
+  task           Task          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  delegator      User          @relation("PaymentPayer", fields: [delegatorId], references: [id], onDelete: Restrict)
+  collaborator   User          @relation("PaymentPayee", fields: [collaboratorId], references: [id], onDelete: Restrict)
+
+  @@unique([taskId, collaboratorId])
+  @@index([delegatorId])
+  @@index([collaboratorId])
+  @@map("payments")
 }

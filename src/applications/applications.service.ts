@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { ProfileService } from '../profile/profile.service.js';
 import { DEFAULT_PAGE_SIZE, paginated } from '../common/pagination.js';
 import { expireStaleSelections, syncSelectionStatus } from '../common/selection-expiry.js';
+import { notify } from '../common/notify.js';
 import { AcceptDto, ApplyDto, ListApplicationsDto, RefuseDto } from './dto/application.dto.js';
 
 @Injectable()
@@ -50,9 +51,12 @@ export class ApplicationsService {
     if (task.deadline.getTime() <= Date.now()) throw new ConflictException('La date limite de cette tâche est dépassée');
 
     try {
-      return await this.prisma.application.create({
+      const created = await this.prisma.application.create({
         data: { collaboratorId: userId, taskId, motivationMessage: dto.motivationMessage ?? '' },
       });
+      // Le délégueur est prévenu d'une nouvelle candidature
+      await notify(this.prisma, task.offer.delegatorId, 'APPLICATION_RECEIVED', `Nouvelle candidature pour « ${task.name} »`, `/tasks/${taskId}`);
+      return created;
     } catch (error) {
       // Clé primaire (collaborateur, tâche) : une seule candidature par tâche
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -115,7 +119,23 @@ export class ApplicationsService {
       });
 
       // Si toutes les places sont confirmées, la tâche est attribuée et les autres candidatures refusées
-      const task = await tx.task.findUniqueOrThrow({ where: { id: taskId }, select: { placesCount: true } });
+      const task = await tx.task.findUniqueOrThrow({
+        where: { id: taskId },
+        select: { placesCount: true, name: true, offer: { select: { delegatorId: true } } },
+      });
+      // Le montant convenu est placé en séquestre (simulation de paiement)
+      await tx.payment.create({
+        data: {
+          taskId,
+          delegatorId: task.offer.delegatorId,
+          collaboratorId: userId,
+          amount: app.agreedAmount ?? 0,
+          reference: `PAY-${Date.now().toString(36).toUpperCase()}-${taskId}-${userId}`,
+          status: 'ESCROW',
+        },
+      });
+      // Le délégueur est prévenu de la confirmation
+      await notify(tx, task.offer.delegatorId, 'SELECTION_CONFIRMED', `Le collaborateur a confirmé « ${task.name} »`, '/tracking');
       const confirmed = await tx.application.count({
         where: { taskId, status: 'ACCEPTED', employeeResponseDate: { not: null } },
       });
@@ -143,6 +163,8 @@ export class ApplicationsService {
       });
       // La place se libère : la tâche peut redevenir "Publiée"
       await syncSelectionStatus(tx, taskId);
+      const info = await tx.task.findUniqueOrThrow({ where: { id: taskId }, select: { name: true, offer: { select: { delegatorId: true } } } });
+      await notify(tx, info.offer.delegatorId, 'SELECTION_DECLINED', `Un candidat a décliné « ${info.name} »`, `/tasks/${taskId}`);
       return updated;
     });
   }
@@ -241,6 +263,8 @@ export class ApplicationsService {
       if (task.status === 'PUBLISHED') {
         await tx.task.update({ where: { id: taskId }, data: { status: 'SELECTING' } });
       }
+      // Le collaborateur est prévenu : 48 h pour répondre
+      await notify(tx, collaboratorId, 'SELECTED', `Vous êtes retenu pour « ${task.name} ». Répondez sous 48 h.`, '/applications');
       return updated;
     });
   }
@@ -255,7 +279,7 @@ export class ApplicationsService {
     if (!app) throw new NotFoundException('Candidature introuvable');
     if (app.status !== 'SENT') throw new ConflictException("Cette candidature n'est plus en attente");
 
-    return this.prisma.application.update({
+    const refused = await this.prisma.application.update({
       where: { collaboratorId_taskId: { collaboratorId, taskId } },
       data: {
         status: 'REFUSED',
@@ -263,5 +287,9 @@ export class ApplicationsService {
         ...(dto.reason !== undefined ? { reasonForRejection: dto.reason } : {}),
       },
     });
+    // Le collaborateur est prévenu du refus
+    const info = await this.prisma.task.findUniqueOrThrow({ where: { id: taskId }, select: { name: true } });
+    await notify(this.prisma, collaboratorId, 'APPLICATION_REFUSED', `Votre candidature pour « ${info.name} » n'a pas été retenue`, '/applications');
+    return refused;
   }
 }

@@ -7,8 +7,10 @@ async function bootstrap(): Promise<void> {
   // Crée l'application à partir du module racine
   const app = await NestFactory.create(AppModule);
 
-  // Autorise le front Next.js (port 3000) à appeler l'API
-  app.enableCors({ origin: 'http://localhost:3000' });
+  // Origines autorisées : FRONT_URL peut contenir plusieurs adresses séparées par des virgules
+  // En local : http://localhost:3000 ; en production : l'adresse publique du front
+  const origins = (process.env['FRONT_URL'] ?? 'http://localhost:3000').split(',').map((o) => o.trim());
+  app.enableCors({ origin: origins });
 
   // Validation globale des DTO (corps et paramètres de requête)
   // whitelist : retire les champs inconnus ; forbidNonWhitelisted : les refuse (400)
@@ -17,8 +19,8 @@ async function bootstrap(): Promise<void> {
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );
 
-  // Port 3001 pour le backend NestJS (le front Next.js tourne sur le port 3000)
-  await app.listen(3001);
+  // Port : variable PORT, sinon 3001 (le front utilise 3000)
+  await app.listen(Number(process.env['PORT'] ?? 3001), '0.0.0.0');
 }
 
 void bootstrap();
