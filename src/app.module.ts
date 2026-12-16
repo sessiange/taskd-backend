@@ -15,7 +15,7 @@ import { NotificationsModule } from './notifications/notifications.module.js';
 import { MessagesModule } from './messages/messages.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { QuizModule } from './quiz/quiz.module.js';
-
+import { HealthController } from './health/health.controller.js';
 @Module({
   imports: [
     PrismaModule,       // Accès base de données (global)
@@ -34,5 +34,6 @@ import { QuizModule } from './quiz/quiz.module.js';
     PaymentsModule,      // Historique des paiements (simulation)
     QuizModule,          // Quiz de qualification
   ],
+  controllers: [HealthController], 
 })
 export class AppModule {}

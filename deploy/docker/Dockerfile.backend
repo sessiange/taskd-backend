@@ -1,0 +1,43 @@
+# Backend NestJS (ou tout service Node compilé vers dist/main.js). Contexte de build : la racine du dépôt.
+# Prérequis : "packageManager": "pnpm@x.y.z" dans package.json, pnpm-lock.yaml, script "build".
+ARG NODE_VERSION=24
+
+FROM node:${NODE_VERSION}-alpine AS dependencies
+WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* ./
+RUN pnpm install --frozen-lockfile
+
+FROM node:${NODE_VERSION}-alpine AS build
+WORKDIR /app
+RUN corepack enable
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY . .
+# Prisma a besoin d'openssl, puis génère son client avant la compilation.
+RUN apk add --no-cache openssl
+RUN pnpm exec prisma generate && pnpm build
+
+FROM node:${NODE_VERSION}-alpine AS production-dependencies
+WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* ./
+RUN apk add --no-cache openssl
+RUN pnpm install --frozen-lockfile --prod
+# Génère le client Prisma dans les dépendances de production.
+COPY prisma ./prisma
+RUN pnpm exec prisma generate
+
+FROM node:${NODE_VERSION}-alpine AS final
+ENV NODE_ENV=production
+WORKDIR /app
+RUN apk add --no-cache openssl
+COPY --from=production-dependencies /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+# Schéma et migrations Prisma, lus par MIGRATE_CMD.
+COPY --from=build /app/prisma ./prisma
+COPY package.json ./
+# Dossier des fichiers envoyés par les utilisateurs.
+RUN mkdir -p uploads && chown -R node:node /app
+USER node
+# Si votre build produit un autre fichier (par exemple dist/src/main.js), changez-le ici.
+CMD ["node", "dist/main.js"]
