@@ -12,7 +12,7 @@ datasource db {
 
 // ---------- ÉNUMÉRATIONS ----------
 
-// Statuts de candidature (APPLY)
+// Statuts de candidature (APPLY) 
 enum ApplicationStatus {
   SENT      // envoyée
   ACCEPTED  // retenue (le collaborateur a 48 h pour répondre)
