@@ -22,7 +22,7 @@ describe('US-05 Roles decorator', () => {
   it('Given a route decorated with roles, When reading its metadata, Then the roles are stored', () => {
     const reflector = new Reflector();
 
-    const result = reflector.get(ROLES_KEY, SampleController.prototype.restricted);
+    const result = reflector.get(ROLES_KEY, Reflect.get(SampleController.prototype, 'restricted') as () => string);
 
     expect(result).toEqual(['DELEGATOR', 'ADMIN']);
   });
@@ -30,7 +30,7 @@ describe('US-05 Roles decorator', () => {
   it('Given a route without decorator, When reading its metadata, Then nothing is stored', () => {
     const reflector = new Reflector();
 
-    const result = reflector.get(ROLES_KEY, SampleController.prototype.open);
+    const result = reflector.get(ROLES_KEY, Reflect.get(SampleController.prototype, 'open') as () => string);
 
     expect(result).toBeUndefined();
   });

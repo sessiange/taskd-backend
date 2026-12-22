@@ -543,11 +543,11 @@ describe('US-10 TrackingService.resolve', () => {
     });
   });
 
-  it('Given any other decision, When resolving, Then work resumes', async () => {
+  it('Given the resume decision, When resolving, Then work resumes', async () => {
     const { service, prisma } = setup();
     prisma.task.findUnique.mockResolvedValue(loadedTask({ status: 'DISPUTED' }));
 
-    await service.resolve(5, { decision: 'RESUME_WORK' } as never);
+    await service.resolve(5, { decision: 'RESUME' } as never);
 
     expect(prisma.task.update).toHaveBeenCalledWith({ where: { id: 5 }, data: { status: 'IN_PROGRESS' } });
   });
@@ -556,7 +556,7 @@ describe('US-10 TrackingService.resolve', () => {
     const { service, prisma } = setup();
     prisma.task.findUnique.mockResolvedValue(loadedTask({ status: 'DISPUTED' }));
 
-    await service.resolve(5, { decision: 'RESUME_WORK' } as never);
+    await service.resolve(5, { decision: 'RESUME' } as never);
 
     expect(prisma.payment.updateMany).not.toHaveBeenCalled();
   });
@@ -565,7 +565,7 @@ describe('US-10 TrackingService.resolve', () => {
     const { service, prisma } = setup();
     prisma.task.findUnique.mockResolvedValue(loadedTask({ status: 'DISPUTED' }));
 
-    await service.resolve(5, { decision: 'RESUME_WORK' } as never);
+    await service.resolve(5, { decision: 'RESUME' } as never);
 
     expect(notify).toHaveBeenCalledTimes(2);
   });
@@ -574,7 +574,7 @@ describe('US-10 TrackingService.resolve', () => {
     const { service, prisma } = setup();
     prisma.task.findUnique.mockResolvedValue(loadedTask({ status: 'DISPUTED' }));
 
-    await service.resolve(5, { decision: 'RESUME_WORK' } as never);
+    await service.resolve(5, { decision: 'RESUME' } as never);
 
     expect(notify).toHaveBeenCalledWith(prisma, 1, 'DISPUTE_RESOLVED', 'Litige clos sur « Landing » : le travail reprend.', '/tracking');
   });
@@ -583,7 +583,7 @@ describe('US-10 TrackingService.resolve', () => {
     const { service, prisma } = setup();
     prisma.task.findUnique.mockResolvedValue(loadedTask({ status: 'DISPUTED' }));
 
-    await service.resolve(5, { decision: 'RESUME_WORK', note: 'Be kind' } as never);
+    await service.resolve(5, { decision: 'RESUME', note: 'Be kind' } as never);
 
     expect(notify).toHaveBeenCalledWith(
       prisma,
@@ -598,7 +598,7 @@ describe('US-10 TrackingService.resolve', () => {
     const { service, prisma } = setup();
     prisma.task.findUnique.mockResolvedValue(loadedTask({ status: 'DISPUTED' }));
 
-    const result = await service.resolve(5, { decision: 'RESUME_WORK' } as never);
+    const result = await service.resolve(5, { decision: 'RESUME' } as never);
 
     expect(result).toEqual({ id: 5 });
   });

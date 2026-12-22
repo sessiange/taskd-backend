@@ -32,6 +32,11 @@ class OpenController {
   }
 }
 
+// Lit une méthode d'un contrôleur sans la « détacher » (évite l'avertissement unbound-method du lint)
+function handlerOf(controller: { prototype: object }, name: string): () => string {
+  return Reflect.get(controller.prototype, name) as () => string;
+}
+
 // Fabrique un faux contexte NestJS : la route appelée, sa classe et la requête (avec l'utilisateur connecté)
 function buildContext(handler: () => string, controller: new () => object, roles?: string[]) {
   const request = roles ? { auth: { userId: 1, sessionId: 9, roles } } : {};
@@ -46,7 +51,7 @@ function buildContext(handler: () => string, controller: new () => object, roles
 describe('US-05 RolesGuard', () => {
   it('Given a route without @Roles, When checking access, Then everyone passes', () => {
     const guard = new RolesGuard(new Reflector());
-    const context = buildContext(OpenController.prototype.openRoute, OpenController);
+    const context = buildContext(handlerOf(OpenController, 'openRoute'), OpenController);
 
     const result = guard.canActivate(context);
 
@@ -55,7 +60,7 @@ describe('US-05 RolesGuard', () => {
 
   it('Given an empty @Roles list, When checking access, Then everyone passes', () => {
     const guard = new RolesGuard(new Reflector());
-    const context = buildContext(OpenController.prototype.emptyRoute, OpenController);
+    const context = buildContext(handlerOf(OpenController, 'emptyRoute'), OpenController);
 
     const result = guard.canActivate(context);
 
@@ -64,7 +69,7 @@ describe('US-05 RolesGuard', () => {
 
   it('Given a user with the required role, When checking access, Then access is granted', () => {
     const guard = new RolesGuard(new Reflector());
-    const context = buildContext(AdminController.prototype.delegatorRoute, AdminController, ['DELEGATOR']);
+    const context = buildContext(handlerOf(AdminController, 'delegatorRoute'), AdminController, ['DELEGATOR']);
 
     const result = guard.canActivate(context);
 
@@ -73,7 +78,7 @@ describe('US-05 RolesGuard', () => {
 
   it('Given a user with one role among several, When checking access, Then access is granted', () => {
     const guard = new RolesGuard(new Reflector());
-    const context = buildContext(AdminController.prototype.delegatorRoute, AdminController, ['COLLABORATOR', 'DELEGATOR']);
+    const context = buildContext(handlerOf(AdminController, 'delegatorRoute'), AdminController, ['COLLABORATOR', 'DELEGATOR']);
 
     const result = guard.canActivate(context);
 
@@ -82,7 +87,7 @@ describe('US-05 RolesGuard', () => {
 
   it('Given a user without the required role, When checking access, Then access is forbidden', () => {
     const guard = new RolesGuard(new Reflector());
-    const context = buildContext(AdminController.prototype.delegatorRoute, AdminController, ['COLLABORATOR']);
+    const context = buildContext(handlerOf(AdminController, 'delegatorRoute'), AdminController, ['COLLABORATOR']);
 
     const result = () => guard.canActivate(context);
 
@@ -91,7 +96,7 @@ describe('US-05 RolesGuard', () => {
 
   it('Given a request without authenticated user, When checking access, Then access is forbidden', () => {
     const guard = new RolesGuard(new Reflector());
-    const context = buildContext(AdminController.prototype.delegatorRoute, AdminController);
+    const context = buildContext(handlerOf(AdminController, 'delegatorRoute'), AdminController);
 
     const result = () => guard.canActivate(context);
 
@@ -100,7 +105,7 @@ describe('US-05 RolesGuard', () => {
 
   it('Given roles on both the route and the class, When checking access, Then the route wins', () => {
     const guard = new RolesGuard(new Reflector());
-    const context = buildContext(AdminController.prototype.delegatorRoute, AdminController, ['ADMIN']);
+    const context = buildContext(handlerOf(AdminController, 'delegatorRoute'), AdminController, ['ADMIN']);
 
     const result = () => guard.canActivate(context);
 
@@ -109,7 +114,7 @@ describe('US-05 RolesGuard', () => {
 
   it('Given roles only on the class, When checking access, Then the class roles apply to the route', () => {
     const guard = new RolesGuard(new Reflector());
-    const context = buildContext(AdminController.prototype.inheritedRoute, AdminController, ['ADMIN']);
+    const context = buildContext(handlerOf(AdminController, 'inheritedRoute'), AdminController, ['ADMIN']);
 
     const result = guard.canActivate(context);
 
