@@ -2,7 +2,8 @@
 /dist
 /node_modules
 /build
-
+# fichers televersés
+/uploads
 # TypeScript build cache
 *.tsbuildinfo
 

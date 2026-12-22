@@ -1,0 +1,23 @@
+services:
+  db:
+    # Image officielle de PostgreSQL (version 17)
+    image: postgres:17
+    # Nom lisible du conteneur
+    container_name: taskd-db
+    # Redémarre automatiquement avec Docker, sauf si tu l'arrêtes toi-même
+    restart: unless-stopped
+    # Création de l'utilisateur et de la base au premier démarrage (valeurs lues dans .env)
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    # Port Windows 5433 -> port 5432 dans le conteneur (évite le conflit avec ton PostgreSQL Windows)
+    ports:
+      - "${DB_PORT}:5432"
+    # Les données sont conservées dans un volume, elles survivent à l'arrêt du conteneur
+    volumes:
+      - taskd_pgdata:/var/lib/postgresql/data
+
+# Déclaration du volume utilisé ci-dessus
+volumes:
+  taskd_pgdata:
